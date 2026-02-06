@@ -1,0 +1,147 @@
+.TH "grieve" "1" "2026-02-06" "1.0.0" "oc@oh-clever.com"
+.SH NAME
+grieve \- review git diffs file-by-file with persistence.
+.
+.SH SYNOPSIS
+.SY
+.B grieve
+(\c
+.B \-d
+|
+.B \-\-dir\-path\c
+)
+.SY
+.B grieve
+(\c
+.B \-g
+|
+.B \-\-gc\c
+)
+.SY
+.B grieve
+.B \-\-license\c
+.SY
+.B grieve
+(\c
+.B \-p
+|
+.B \-\-file\-path\c
+)
+.SY
+.B grieve
+[(\c
+.B \-a
+|
+.B \-\-absolute\c
+)] [(\c
+.B \-c
+|
+.B \-\-condense\c
+)] [(\c
+.B \-f
+|
+.B \-\-from\c
+)
+.I COMMIT\c
+] [(\c
+.B \-h
+|
+.B \-\-no\-hunks\c
+)] [(\c
+.B \-i
+|
+.B \-\-file\c
+)
+.I FILE\c
+] [(\c
+.B \-k
+|
+.B \-\-hunks\c
+)] [(\c
+.B \-l
+|
+.B \-\-list\-files\c
+)] [(\c
+.B \-n
+|
+.B \-\-no\-merge\-base\c
+)] [(\c
+.B \-o
+|
+.B \-\-overwrite\c
+)] [(\c
+.B \-q
+|
+.B \-\-quiet\c
+)] [(\c
+.B \-r
+|
+.B \-\-alert\-file\c
+)
+.I FILE\c
+] [(\c
+.B \-s
+|
+.B \-\-silent\c
+)] [(\c
+.B \-t
+|
+\-\-to\c
+)
+.I COMMIT\c
+] [(\c
+.B \-w
+|
+.B \-\-whole\-file
+)] [\c
+.B \-\-
+.I PAGER\c
+]
+.SY
+.SH ARGUMENTS
+.IP \fB\-a\fR\ \fB\-\-absolute\fR
+Set the default view mode to absolute; defaults to relative; the GRIEVE_ABSOLUTE environment variable can be set to enable this flag by default.
+.IP \fB\-c\fR\ \fB\-\-condense\fR
+Clear all but the latest tracked changes for each file reviewed in the current branch.
+.IP \fB\-d\fR\ \fB\-\-dir\-path\fR
+Display the path to the persistence file directory and exit.
+.IP \fB\-f\fR\ \fB\-\-from\fR\ \fICOMMIT\fR
+Use \fICOMMIT\fR as the starting commit against which to diff; defaults to \fBmaster\fR.
+.IP \fB\-g\fR\ \fB\-\-gc\fR
+Clear persistence for all branches and exit.
+.IP \fB\-h\fR\ \fB\-\-no\-hunks\fR
+Disable displaying diffs in hunks and use whole file as context; the environment variable GRIEVE_NO_HUNKS can be set to enable this flag by default.
+.IP \fB\-i\fR\ \fB\-\-file\fR\ \fIFILE\fR
+Use \fIFILE\fR for persistence instead of the default.
+.IP \fB\-k\fR\ \fB\-\-hunks\fR
+Display diffs in hunks with context; this is the default behavior.
+.IP \ \ \ \fB\-\-license\fR
+Display license and exit.
+.IP \fB\-l\fR\ \fB\-\-list\-files\fR
+List files with changes to review and exit.
+.IP \fB\-n\fR\ \fB\-\-no\-merge\-base\fR
+Do not use the latest merge-base between the \fBfrom\fR \fICOMMIT\fR and \fBto\fR \fICOMMIT\fR as the starting point; instead, use the actual commit referenced by the \fBfrom\fR \fICOMMIT\fR.
+.IP \fB\-o\fR\ \fB\-\-overwrite\fR
+Clear persistence for the current branch.
+.IP \fB\-p\fR\ \fB\-\-file\-path\fR
+Print the path to the persistence file for the current branch and exit.
+.IP \fB\-q\fR\ \fB\-\-quiet\fR
+Do not print final message when exiting.
+.IP \fB\-r\fR\ \fB\-\-alert\-file\fR\ \fIFILE\fR
+Use each line in \fIFILE\fR as a grep pattern that will be run against the diff, alerting the user if a pattern is matched; defaults to the file "grieve-alert" in the directory returned by: "git rev\-parse \-\-git\-common\-dir".
+.IP \fB\-s\fR\ \fB\-\-silent\fR
+Do nothing except exit with the expected status code.
+.IP \fB\-t\fR\ \fB\-\-to\fR\ \fICOMMIT\fR
+Use \fICOMMIT\fR as the ending commit against which to diff; defaults to \fBHEAD\fB.
+.IP \fB\-w\fR\ \fB\-\-whole\-file\fR
+Set the default view mode to relative; this is the default behavior.
+.SH CONFIGURATION
+.IP \fIPAGER\fR
+Pipe diff results into \fIPAGER\fR for paging; if not set, the environment variable \fBGRIEVE_PAGER\fR will be used; if not set, the git commands will be executed without a pager argument specified.
+.SH EXIT CODE
+.IP \fI0\fR
+Actions were performed successfully or all changes have been reviewed and accepted.
+.IP \fI1\fR
+There are pending rejections requiring future adjutication.
+.IP \fI2\fR
+An unexpected exit code was encountered or an internal error occurred.

@@ -1,0 +1,879 @@
+#!/usr/bin/env bash
+
+# Review git diffs file-by-file with persistence.
+# Copyright (C) 2026  OC (oc@oh-clever.com)
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+PROGRAM="grieve"
+
+# formats the commit hash and file path into a line of the accepted changes
+# file
+function mkline () {
+	HASH="$1"
+	if [ -z "$HASH" ]; then
+		>&2 echo "$PROGRAM: mkline: <HASH> is required"
+		return 2
+	fi
+
+	FILE="$2"
+	if [ -z "$FILE" ]; then
+		>&2 echo "$PROGRAM: mkline: <FILE> is required"
+		return 2
+	fi
+
+	echo "${HASH}:${FILE}"
+}
+
+# extracts the commit hash from the accepted changes line format
+function extracthash () {
+	LINE="$1"
+	if [ -z "$LINE" ]; then
+		>&2 echo "$PROGRAM: extracthash: <LINE> is required"
+		return 2
+	fi
+
+	echo "$LINE" | sed 's/:.*$//'
+}
+
+# extracts the file path from the accepted changes line format
+function extractfile() {
+	LINE="$1"
+	if [ -z "$LINE" ]; then
+		>&2 echo "$PROGRAM: extractfile: <LINE> is required"
+		return 2
+	fi
+
+	echo "$LINE" | sed 's/^.*://'
+}
+
+# gets all accepted changes of a specified file from a specified accepted
+# changes file
+function findfilechanges() {
+	CHANGESFILE="$1"
+	if [ -z "$CHANGESFILE" ]; then
+		>&2 echo "$PROGRAM: findfilechanges: <CHANGESFILE> is required"
+		return 2
+	fi
+
+	FILEPATH="$2"
+	if [ -z "$FILEPATH" ]; then
+		>&2 echo "$PROGRAM: findfilechanges: <FILEPATH> is required"
+		return 2
+	fi
+
+	cat "$CHANGESFILE" | grep ":$FILEPATH\$"
+}
+
+# gets the latest accepted change within a specified branch for a specified file
+# within a specified accepted changes file
+function latesttrackedchangeinbranch() {
+	CHANGESFILE="$1"
+	if [ -z "$CHANGESFILE" ]; then
+		>&2 echo "$PROGRAM: latesttrackedchangeinbranch: <CHANGESFILE> is required"
+		return 2
+	fi
+
+	FILEPATH="$2"
+	if [ -z "$FILEPATH" ]; then
+		>&2 echo "$PROGRAM: latesttrackedchangeinbranch: <FILEPATH> is required"
+		return 2
+	fi
+
+	BRANCHESIN="$3"
+	if [ -z "$BRANCH" ]; then
+		>&2 echo "$PROGRAM: latesttrackedchangeinbranch: <BRANCHES> is required"
+		return 2
+	fi
+
+	BRANCHES=( $BRANCHESIN )
+
+	LATESTCHANGE=
+	LAST=0
+	MAX="$( findfilechanges "$CHANGESFILE" "$FILEPATH" | wc -l )"
+	while [ 1 ]; do
+		LAST=$(( $LAST + 1 ))
+		if [ $LAST -gt $MAX ]; then
+			break
+		fi
+
+		LATESTCHANGE="$( findfilechanges "$CHANGESFILE" "$FILEPATH" | tail -n "$LAST" | head -n 1)"
+		HASH=
+		if ! [ -z "$LATESTCHANGE" ]; then
+			HASH="$( extracthash "$LATESTCHANGE" )"
+		fi
+
+		CHANGEISINBRANCHES=
+		for BRANCH in ${BRANCHES[*]}; do
+			if git branch --contains "$HASH" | grep -s "\<$BRANCH\$" &>/dev/null; then
+				CHANGEISINBRANCHES=1
+				break
+			fi
+		done
+
+		if [ -z "$HASH" ] || ! [ $CHANGEISINBRANCHES ]; then
+			LATESTCHANGE=
+			continue
+		fi
+
+		break
+	done
+
+	echo "$LATESTCHANGE"
+}
+
+# get the ref for the latest committed change to a specified file
+function latestref() {
+	TOCOMMIT="$1"
+	if [ -z "$TOCOMMIT" ]; then
+		>&2 echo "$PROGRAM: latestref: <TOCOMMIT> is required"
+		return 2
+	fi
+
+	shift
+
+	FILEPATH="$1"
+	if [ -z "$FILEPATH" ]; then
+		>&2 echo "$PROGRAM: latestref: <FILEPATH> is required"
+		return 2
+	fi
+
+	git rev-list -1 $TOCOMMIT -- "$FILEPATH"
+}
+
+function sanitizepath() {
+	echo "$1" | sed 's/\//|SLASH|/g'
+}
+
+# the commit with which to start the diff (defaults to master)
+FROMCOMMIT=
+
+# the commit with which to end the diff (defaults to HEAD)
+TOCOMMIT=
+
+# keep only the latest accepted change for each file
+CONDENSE=
+
+# file to use for tracking
+ACCEPTFILE=
+
+# file to use for alert patterns
+ALERTFILE=
+
+# whether or not to just get the file path
+GETFILEPATH=
+
+# whether or not to just get the dir path
+GETDIRPATH=
+
+# clear all results
+GC=
+
+# show hunks or whole file
+HUNKMODE=
+if ! [ $GRIEVE_NO_HUNKS ]; then
+	HUNKMODE=1
+fi
+
+# list files with changes
+LISTFILES=
+
+# use merge-base in place of FROMCOMMIT
+USEMERGEBASE=1
+
+# the pager to use
+PAGER=""
+
+# remove the previous review
+OVERWRITE=
+
+# the default view mode
+#   1. relative
+#   2. absolute
+#   3. whole-file
+DEFAULTVIEWMODE=1
+if [ $GRIEVE_ABSOLUTE ]; then
+	DEFAULTVIEWMODE=2
+elif [ $GRIEVE_WHOLE_FILE ]; then
+	DEFAULTVIEWMODE=3
+fi
+
+# do not display the exit message
+QUIET=
+
+# do not display or prompt, only exit
+SILENT=
+
+# parse arguments
+while [ $# -gt 0 ]; do
+	case "${1:0:2}" in
+		--)
+			ARG="${1:2}"
+
+			# must have been '-- ', meaning the rest is the pager command
+			if [ -z "$ARG" ]; then
+				shift
+				PAGER="$*"
+				break
+			fi
+
+			case "$ARG" in
+				absolute)
+					shift
+
+					DEFAULTVIEWMODE=2
+					;;
+				condense)
+					shift
+
+					CONDENSE=1
+					;;
+				dir-path)
+					shift
+
+					GETDIRPATH=1
+					;;
+				file)
+					shift
+
+					if [ -z "$1" ]; then
+						>&2 echo "$PROGRAM: argument --file requires <FILE>"
+						exit 2
+					fi
+
+					ACCEPTFILE="$1"
+					shift
+					;;
+				file-path)
+					shift
+
+					GETFILEPATH=1
+					;;
+				from)
+					shift
+
+					if [ -z "$1" ]; then
+						>&2 echo "$PROGRAM: argument --from requires <COMMIT>"
+						exit 2
+					fi
+
+					FROMCOMMIT="$1"
+					shift
+					;;
+				gc)
+					shift
+
+					GC=1
+					;;
+				hunks)
+					shift
+
+					HUNKMODE=1
+					;;
+				license)
+					shift
+
+					cat "$( cd -- "$( dirname -- "${BASH_SOURCE[0]}" )" &> /dev/null && pwd )/../LICENSE.txt"
+					exit
+					;;
+				list-files)
+					shift
+
+					LISTFILES=1
+					;;
+				no-hunks)
+					shift
+
+					HUNKMODE=1
+					;;
+				no-merge-base)
+					shift
+
+					USEMERGEBASE=
+					;;
+				overwrite)
+					shift
+
+					OVERWRITE=1
+					;;
+				quiet)
+					shift
+
+					QUIET=1
+					;;
+				silent)
+					shift
+
+					SILENT=1
+					;;
+				to)
+					shift
+
+					if [ -z "$1" ]; then
+						>&2 echo "$PROGRAM: argument --to requires <COMMIT>"
+						exit 2
+					fi
+
+					TOCOMMIT="$1"
+					shift
+					;;
+				alert-file)
+					shift
+
+					if [ -z "$1" ]; then
+						>&2 echo "$PROGRAM: argument --alert-file requires <FILE>"
+						exit 2
+					fi
+
+					ALERTFILE="$1"
+					shift
+					;;
+				whole-file)
+					shift
+
+					DEFAULTVIEWMODE=3
+					;;
+				*)
+					>&2 echo "$PROGRAM: unknown argument '--$ARG'"
+					exit 2
+					;;
+			esac
+			;;
+		-*)
+			CLUSTER="${1:1}"
+			IDX=0
+
+			while [ $IDX -lt ${#CLUSTER} ]; do
+				ARG="${CLUSTER:$IDX:1}"
+
+				case "$ARG" in
+					a)
+						IDX=$(( $IDX + 1 ))
+
+						DEFAULTVIEWMODE=2
+						;;
+					c)
+						IDX=$(( $IDX + 1 ))
+
+						CONDENSE=1
+						;;
+					d)
+						IDX=$(( $IDX + 1 ))
+
+						GETDIRPATH=1
+						;;
+					f)
+						IDX=$(( $IDX + 1 ))
+						shift
+
+						if ! [ -z "${CLUSTER:$IDX:1}" ] || [ -z "$1" ]; then
+							>&2 echo "$PROGRAM: argument -f requires <COMMIT>"
+							exit 2
+						fi
+
+						FROMCOMMIT="$1"
+						;;
+					g)
+						IDX=$(( $IDX + 1 ))
+
+						GC=1
+						;;
+					h)
+						IDX=$(( $IDX + 1 ))
+
+						HUNKMODE=
+						;;
+					i)
+						IDX=$(( $IDX + 1 ))
+						shift
+
+						if ! [ -z "${CLUSTER:$IDX:1}" ] || [ -z "$1" ]; then
+							>&2 echo "$PROGRAM: argument -i requires <FILE>"
+							exit 2
+						fi
+
+						ACCEPTFILE="$1"
+						;;
+					k)
+						IDX=$(( $IDX + 1 ))
+
+						HUNKMODE=1
+						;;
+					l)
+						IDX=$(( $IDX + 1 ))
+
+						LISTFILES=1
+						;;
+					o)
+						IDX=$(( $IDX + 1 ))
+
+						OVERWRITE=1
+						;;
+					n)
+						IDX=$(( $IDX + 1 ))
+
+						USEMERGEBASE=
+						;;
+					p)
+						IDX=$(( $IDX + 1 ))
+
+						GETFILEPATH=1
+						;;
+					q)
+						IDX=$(( $IDX + 1 ))
+
+						QUIET=1
+						;;
+					r)
+						IDX=$(( $IDX + 1 ))
+						shift
+
+						if ! [ -z "${CLUSTER:$IDX:1}" ] || [ -z "$1" ]; then
+							>&2 echo "$PROGRAM: argument -r requires <FILE>"
+							exit 2
+						fi
+
+						ALERTFILE="$1"
+						;;
+					s)
+						IDX=$(( $IDX + 1 ))
+
+						SILENT=1
+						;;
+					t)
+						IDX=$(( $IDX + 1 ))
+						shift
+
+						if ! [ -z "${CLUSTER:$IDX:1}" ] || [ -z "$1" ]; then
+							>&2 echo "$PROGRAM: argument -t requires <COMMIT>"
+							exit 2
+						fi
+
+						TOCOMMIT="$1"
+						;;
+					w)
+						IDX=$(( $IDX + 1 ))
+
+						DEFAULTVIEWMODE=3
+						;;
+					*)
+						>&2 echo "$PROGRAM: unknown arugment '-$ARG'"
+						exit 2
+						;;
+				esac
+			done
+
+			shift
+			;;
+		*)
+			>&2 echo "$PROGRAM: unknown argument '$1'"
+			exit 2
+			;;
+	esac
+done
+
+# check requirements
+if ! command -v git &>/dev/null; then
+	>&2 echo "$PROGRAM: git: command not found"
+	exit 2
+elif ! git rev-parse --is-inside-work-tree &>/dev/null; then
+	>&2 echo "$PROGRAM: not in a git repository"
+	exit 2
+fi
+
+if [ -z "$PAGER" ]; then
+	PAGER="$GRIEVE_PAGER"
+fi
+
+if [ -z "$TOCOMMIT" ]; then
+	# defaults to HEAD
+	TOCOMMIT="HEAD"
+fi
+
+BRANCH="$(git rev-parse --abbrev-ref "$TOCOMMIT")"
+if [[ "$BRANCH" == HEAD ]]; then
+	BRANCH="$(git rev-parse "$TOCOMMIT")"
+fi
+
+BRANCHES=( $(git branch --contains "$TOCOMMIT" | sed 's/^..//g') )
+
+TOCOMMIT_IN="$TOCOMMIT"
+TOCOMMIT="$(git rev-parse "$TOCOMMIT")"
+
+# the common .git directory
+GITDIR="$(git rev-parse --git-common-dir)"
+
+# the directory for persistent storage
+BASEDIR="$GITDIR/grieve-cache"
+
+if [ -z "$FROMCOMMIT" ]; then
+	FROMCOMMIT="master"
+fi
+
+if [ $USEMERGEBASE ]; then
+	# we need the merge-base of the to and from so that the diff won't change
+	# until it needs to
+	TOCOMMITABBREV="$(git rev-parse --abbrev-ref "$TOCOMMIT_IN")"
+	if [ -z "$TOCOMMITABBREV" ]; then
+		TOCOMMITABBREV="$TOCOMMIT_IN"
+	fi
+
+	FROMCOMMITABBREV="$(git rev-parse --abbrev-ref "$FROMCOMMIT")"
+	if ! [ -z "$FROMCOMMITABBREV" ]; then
+		FROMCOMMIT="$FROMCOMMITABBREV"
+	fi
+
+	FROMCOMMIT="$(git merge-base "$FROMCOMMIT" "$TOCOMMITABBREV")"
+fi
+
+FROMCOMMIT="$(git rev-parse "$FROMCOMMIT")"
+
+PATHREADYFROMCOMMIT="$(sanitizepath "$FROMCOMMIT")"
+PATHREADYBRANCH="$(sanitizepath "$BRANCH")"
+
+DEFAULTACCEPTFILE="$BASEDIR/$PATHREADYFROMCOMMIT--$PATHREADYBRANCH"
+
+if [ $GETFILEPATH ]; then
+	[ $SILENT ] || echo "$DEFAULTACCEPTFILE"
+	exit 0
+elif [ $GETDIRPATH ]; then
+	[ $SILENT ] || echo "$BASEDIR"
+	exit 0
+elif [ $GC ]; then
+	if ! [ -d "$BASEDIR" ]; then
+		exit 0
+	fi
+
+	rm -f $BASEDIR/* || exit $?
+	rmdir $BASEDIR || exit $?
+	exit 0
+elif ! [ -d "$BASEDIR" ]; then
+	mkdir $BASEDIR || exit $?
+fi
+
+if ! [ $ACCEPTFILE ]; then
+	ACCEPTFILE="$DEFAULTACCEPTFILE"
+fi
+
+if ! [ $ALERTFILE ]; then
+	ALERTFILE="$GITDIR/grieve-alert"
+fi
+
+if [ $OVERWRITE ] && [ -f "$ACCEPTFILE" ]; then
+	rm -f "$ACCEPTFILE" || exit $?
+fi
+
+if ! [ -f "$ACCEPTFILE" ]; then
+	touch "$ACCEPTFILE"
+fi
+
+# the root directory of this repo or worktree
+TOPLEVEL="$(git rev-parse --show-toplevel)"
+
+# keep only the latest accepted change within the branch for each file
+if [ $CONDENSE ]; then
+	ACCEPTTMP="$(mktemp)"
+	TRACKTMP="$(mktemp)"
+
+	while read CHANGE; do
+		FILEPATH="$(extractfile "$CHANGE")"
+
+		# don't add the same path twice
+		if cat "$TRACKTMP" | grep -s "^$FILEPATH\$" &>/dev/null; then
+			continue
+		fi
+
+		# track that this change was handled
+		echo "$FILEPATH" >> $TRACKTMP
+
+		# get the latest change logged to the accept file
+		LATESTCHANGE="$(latesttrackedchangeinbranch "$ACCEPTFILE" "$FILEPATH" "${BRANCHES[*]}")"
+		if [ -z "$LATESTCHANGE" ]; then
+			continue
+		fi
+
+		# track this change to the new accept file
+		echo "$LATESTCHANGE" >> $ACCEPTTMP
+	done <$ACCEPTFILE
+
+	mv "$ACCEPTTMP" "$ACCEPTFILE"
+	rm "$TRACKTMP"
+fi
+
+# all changed files (path is relative to $TOPLEVEL)
+CHANGEDFILES=( $(git diff $FROMCOMMIT..$TOCOMMIT --name-only | sort) )
+
+# filter out already accepted changes first so indices are correct when
+# displaying
+FILES=()
+for FILE in ${CHANGEDFILES[*]}; do
+	FULLPATH="$TOPLEVEL/$FILE"
+
+	REF="$(latestref "$TOCOMMIT" "$FULLPATH")"
+	REFPATH="$(mkline "$REF" "$FILE")"
+	# change was already accepted
+	if cat "$ACCEPTFILE" | grep -s "^$REFPATH\$" &>/dev/null; then
+		continue
+	fi
+
+	FILES+=( "$FILE" )
+done
+
+if [ $LISTFILES ]; then
+	for FILE in ${FILES[@]}; do
+		echo "$FILE"
+	done
+
+	exit 0
+fi
+
+# at least one was rejected
+ONEREJECTED=
+
+# all changes will be accepted
+ACCEPTALL=
+
+ALERTS=()
+if [ -f "$ALERTFILE" ]; then
+	ALERTS=( $( cat "$ALERTFILE" ) )
+fi
+
+IDX=0
+MAX=${#FILES[*]}
+FITER=
+for FILE in ${FILES[*]}; do
+	if [ $SILENT ]; then
+		ONEREJECTED=1
+		break
+	fi
+
+	IDX=$(( $IDX + 1 ))
+	FULLPATH="$TOPLEVEL/$FILE"
+
+	# Make sure the line in the approval file is unique by the current change
+	REF="$(latestref "$TOCOMMIT" "$FULLPATH")"
+	REFPATH="$(mkline "$REF" "$FILE")"
+
+	# get last accepted change for relative diff
+	LASTACCEPTEDCHANGE="$( latesttrackedchangeinbranch "$ACCEPTFILE" "$FILE" "${BRANCHES[*]}" )"
+	LASTACCEPTED=
+	if ! [ -z "$LASTACCEPTEDCHANGE" ]; then
+		LASTACCEPTED="$( extracthash "$LASTACCEPTEDCHANGE" )"
+	fi
+
+	# the change was accepted
+	ACCEPT=
+
+	# stop running
+	CANCEL=
+
+	# show the change again
+	VIEW=1
+
+	# how to view the diff
+	#   1. relative to last accepted change
+	#   2. absolute change against last merge-base with $FROMCOMMIT
+	#   3. show file contents without diff
+	VIEWMODE=$DEFAULTVIEWMODE
+
+	DIDALERT=
+	for ALERT in ${ALERTS[*]}; do
+		SHOULDALERT=
+		if [ -z $LASTACCEPTED ]; then
+			git diff -U0 $FROMCOMMIT..$TOCOMMIT -- "$FULLPATH" | \
+				grep "^+" | \
+				grep -q "$ALERT" &&
+				SHOULDALERT=1
+		else
+			git diff -U0 $LASTACCEPTED..$TOCOMMIT -- "$FULLPATH" | \
+				grep "^+" | \
+				grep -q "$ALERT" &&
+				SHOULDALERT=1
+		fi
+
+		if [ $SHOULDALERT ]; then
+			if ! [ $DIDALERT ]; then
+				echo "$TOCOMMIT:$FILE"
+				DIDALERT=1
+			fi
+
+			echo "$ALERT"
+		fi
+	done
+
+	if [ $DIDALERT ]; then
+		echo "***"
+		echo "You have committed frowned-upon content into the aforementioned file."
+		echo "Make sure you are absolutely positive about this change."
+		read -p "Press enter to continue." _RESPONSE
+	fi
+
+	# loop until a valid response
+	while [ 1 ]; do
+		if [ $ACCEPTALL ]; then
+			ACCEPT=1
+			break
+		fi
+
+		if [ $VIEW ]; then
+			if [ $LASTACCEPTED ] && [ $VIEWMODE -eq 1 ]; then
+				# We have to make sure there are any actual differences in the
+				# file. There can be cases where a previous change was MANUALLY
+				# reverted with another commit, then recommitted in an later
+				# change. This will create an empty relative diff between the
+				# two even though there are actually changes. In this case, we
+				# technically _have_ accepted the exact change before, but maybe
+				# opinions have changed, we should show the absolute change just
+				# in case.
+				#
+				# Auto accepting in this scenerio has been implemented prior
+				# and it felt dirty and hacky.
+
+				DIFF="$(git diff $LASTACCEPTED..$TOCOMMIT -- "$FULLPATH")"
+				if [ -z "$DIFF" ]; then
+					# swap to viewing mode absolute
+					VIEWMODE=2
+				fi
+			fi
+
+			CONTEXTSIZE=3 # git's default
+			if ! [ $HUNKMODE ]; then
+				CONTEXTSIZE="$(cat "$FULLPATH" | wc -l)"
+			fi
+
+			echo ""
+
+			# relative view mode
+			if [ $LASTACCEPTED ] && [ $VIEWMODE -eq 1 ]; then
+				if [ -z "$PAGER" ]; then
+					git diff -U$CONTEXTSIZE $LASTACCEPTED..$TOCOMMIT -- "$FULLPATH"
+				else
+					git diff -U$CONTEXTSIZE $LASTACCEPTED..$TOCOMMIT -- "$FULLPATH" | $PAGER
+				fi
+			elif [ $VIEWMODE -eq 3 ]; then
+				if [ -z "$PAGER" ]; then
+					git show "$REF:$FILE"
+				else
+					git show "$REF:$FILE" | $PAGER
+				fi
+			# absolute view mode
+			else
+				if [ -z "$PAGER" ]; then
+					git diff -U$CONTEXTSIZE $FROMCOMMIT..$TOCOMMIT -- "$FULLPATH"
+				else
+					git diff -U$CONTEXTSIZE $FROMCOMMIT..$TOCOMMIT -- "$FULLPATH" | $PAGER
+				fi
+			fi
+
+			VIEW=
+			VIEWMODE=$DEFAULTVIEWMODE
+		fi
+
+		HUNKMODEP=
+		if [ $HUNKMODE ]; then
+			HUNKMODEP="on"
+		else
+			HUNKMODEP="off"
+		fi
+
+		# the prompt to display to the user after each file viewing
+		PROMPT="$(cat <<-EOM
+			1. (a)ccept
+			2. (A)ccept all
+			3. (r)eject
+			4. (v)iew relative
+			5. (V)iew absolute
+			6. (s)how file
+			7. (t)oggle hunks ($HUNKMODEP)
+			8. (C)ancel
+
+			Response: 
+		EOM
+		)"
+
+		echo ""
+		echo "($IDX/$MAX) $TOCOMMIT:$FILE"
+		read -p "$PROMPT" RESPONSE
+
+		case "$RESPONSE" in
+			1|a)
+				ACCEPT=1
+				break
+				;;
+			2|A)
+				ACCEPTALL=1
+				ACCEPT=1
+				break
+				;;
+			3|r)
+				if ! [ $ONEREJECTED ]; then
+					ONEREJECTED=1
+				fi
+
+				break
+				;;
+			4|v)
+				VIEW=1
+				VIEWMODE=1
+				continue
+				;;
+			5|V)
+				VIEW=1
+				VIEWMODE=2
+				continue
+				;;
+			6|s)
+				VIEW=1
+				VIEWMODE=3
+				continue
+				;;
+			7|t)
+				if [ $HUNKMODE ]; then
+					HUNKMODE=
+				else
+					HUNKMODE=1
+				fi
+
+				VIEW=1
+				continue
+				;;
+			8|C)
+				if ! [ $ONEREJECTED ]; then
+					ONEREJECTED=1
+				fi
+
+				CANCEL=1
+				break
+				;;
+			*)
+				continue
+				;;
+		esac
+	done
+
+
+	if [ $ACCEPT ]; then
+		echo "$REFPATH" >> "$ACCEPTFILE"
+	elif [ $CANCEL ]; then
+		exit 1
+	fi
+done
+
+if [ $ONEREJECTED ]; then
+	( [ $SILENT ] || [ $QUIET ] ) || >&2 echo "All files adjudicated; rejections pending."
+	exit 1
+else
+	( [ $SILENT ] || [ $QUIET ] ) || echo "All changes approved!"
+	exit 0
+fi
