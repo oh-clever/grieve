@@ -1,4 +1,4 @@
-.TH "grieve" "1" "2026-02-06" "1.0.0" "oc@oh-clever.com"
+.TH "grieve" "1" "2026-02-06" "1.0.1" "oc@oh-clever.com"
 .SH NAME
 grieve \- review git diffs file-by-file with persistence.
 .
@@ -90,6 +90,10 @@ grieve \- review git diffs file-by-file with persistence.
 )
 .I COMMIT\c
 ] [(\c
+.B \-u
+|
+\-\-summary\c
+)] [(\c
 .B \-w
 |
 .B \-\-whole\-file
@@ -97,10 +101,10 @@ grieve \- review git diffs file-by-file with persistence.
 .B \-\-
 .I PAGER\c
 ]
-.SY
+.YS
 .SH ARGUMENTS
 .IP \fB\-a\fR\ \fB\-\-absolute\fR
-Set the default view mode to absolute; defaults to relative; the GRIEVE_ABSOLUTE environment variable can be set to enable this flag by default.
+Set the default view mode to absolute; the \fBGRIEVE_ABSOLUTE\fR environment variable can be set to enable this flag by default; the default behavior displays a relative diff from the last accepted change.
 .IP \fB\-c\fR\ \fB\-\-condense\fR
 Clear all but the latest tracked changes for each file reviewed in the current branch.
 .IP \fB\-d\fR\ \fB\-\-dir\-path\fR
@@ -110,7 +114,7 @@ Use \fICOMMIT\fR as the starting commit against which to diff; defaults to \fBma
 .IP \fB\-g\fR\ \fB\-\-gc\fR
 Clear persistence for all branches and exit.
 .IP \fB\-h\fR\ \fB\-\-no\-hunks\fR
-Disable displaying diffs in hunks and use whole file as context; the environment variable GRIEVE_NO_HUNKS can be set to enable this flag by default.
+Disable displaying diffs in hunks and use whole file as context; the environment variable \fBGRIEVE_NO_HUNKS\fR can be set to enable this flag by default.
 .IP \fB\-i\fR\ \fB\-\-file\fR\ \fIFILE\fR
 Use \fIFILE\fR for persistence instead of the default.
 .IP \fB\-k\fR\ \fB\-\-hunks\fR
@@ -133,8 +137,10 @@ Use each line in \fIFILE\fR as a grep pattern that will be run against the diff,
 Do nothing except exit with the expected status code.
 .IP \fB\-t\fR\ \fB\-\-to\fR\ \fICOMMIT\fR
 Use \fICOMMIT\fR as the ending commit against which to diff; defaults to \fBHEAD\fB.
+.IP \fB\-u\fR\ \fB\-\-summary\fR
+Summarize number of changed files, total changes, and exit.
 .IP \fB\-w\fR\ \fB\-\-whole\-file\fR
-Set the default view mode to relative; this is the default behavior.
+Set the default view mode to whole-file and will show the entire file without diff; the environment variable \fBGRIEVE_WHOLE_FILE\fR can be set to default to this behavior; the default behavior is a relative diff from the last accepted change.
 .SH CONFIGURATION
 .IP \fIPAGER\fR
 Pipe diff results into \fIPAGER\fR for paging; if not set, the environment variable \fBGRIEVE_PAGER\fR will be used; if not set, the git commands will be executed without a pager argument specified.

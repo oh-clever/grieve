@@ -92,7 +92,7 @@ function latesttrackedchangeinbranch() {
 	fi
 
 	BRANCHESIN="$3"
-	if [ -z "$BRANCH" ]; then
+	if [ -z "$BRANCHESIN" ]; then
 		>&2 echo "$PROGRAM: latesttrackedchangeinbranch: <BRANCHES> is required"
 		return 2
 	fi
@@ -215,6 +215,9 @@ QUIET=
 # do not display or prompt, only exit
 SILENT=
 
+# print summary and exit
+SUMMARY=
+
 # parse arguments
 while [ $# -gt 0 ]; do
 	case "${1:0:2}" in
@@ -316,6 +319,11 @@ while [ $# -gt 0 ]; do
 					shift
 
 					SILENT=1
+					;;
+				summary)
+					shift
+
+					SUMMARY=1
 					;;
 				to)
 					shift
@@ -461,6 +469,11 @@ while [ $# -gt 0 ]; do
 						fi
 
 						TOCOMMIT="$1"
+						;;
+					u)
+						IDX=$(( $IDX + 1 ))
+
+						SUMMARY=1
 						;;
 					w)
 						IDX=$(( $IDX + 1 ))
@@ -649,6 +662,13 @@ if [ -f "$ALERTFILE" ]; then
 	ALERTS=( $( cat "$ALERTFILE" ) )
 fi
 
+DIDSUMMARY=
+RELADDSUMM=0
+RELSUBSUMM=0
+ABSADDSUMM=0
+ABSSUBSUMM=0
+FILESSUMM=${#FILES[*]}
+
 IDX=0
 MAX=${#FILES[*]}
 FITER=
@@ -660,6 +680,10 @@ for FILE in ${FILES[*]}; do
 
 	IDX=$(( $IDX + 1 ))
 	FULLPATH="$TOPLEVEL/$FILE"
+
+	if [ $DIDSUMMARY ]; then
+		DIDSUMMARY=
+	fi
 
 	# Make sure the line in the approval file is unique by the current change
 	REF="$(latestref "$TOCOMMIT" "$FULLPATH")"
@@ -674,12 +698,15 @@ for FILE in ${FILES[*]}; do
 
 	# the change was accepted
 	ACCEPT=
+	if [ $ACCEPTALL ]; then
+		ACCEPT=1
+	fi
 
 	# stop running
 	CANCEL=
 
 	# show the change again
-	VIEW=1
+	VIEW=
 
 	# how to view the diff
 	#   1. relative to last accepted change
@@ -689,6 +716,10 @@ for FILE in ${FILES[*]}; do
 
 	DIDALERT=
 	for ALERT in ${ALERTS[*]}; do
+		if [ $ACCEPTALL ]; then
+			break
+		fi
+
 		SHOULDALERT=
 		if [ -z $LASTACCEPTED ]; then
 			git diff -U0 $FROMCOMMIT..$TOCOMMIT -- "$FULLPATH" | \
@@ -704,15 +735,15 @@ for FILE in ${FILES[*]}; do
 
 		if [ $SHOULDALERT ]; then
 			if ! [ $DIDALERT ]; then
-				echo "$TOCOMMIT:$FILE"
+				! [ $SUMMARY ] && echo "$TOCOMMIT:$FILE"
 				DIDALERT=1
 			fi
 
-			echo "$ALERT"
+			! [ $SUMMARY ] && echo "$ALERT"
 		fi
 	done
 
-	if [ $DIDALERT ]; then
+	if [ $DIDALERT ] && ! [ $SUMMARY ] && ! [ $ACCEPTALL ]; then
 		echo "***"
 		echo "You have committed frowned-upon content into the aforementioned file."
 		echo "Make sure you are absolutely positive about this change."
@@ -721,12 +752,154 @@ for FILE in ${FILES[*]}; do
 
 	# loop until a valid response
 	while [ 1 ]; do
-		if [ $ACCEPTALL ]; then
-			ACCEPT=1
+		if [ $DIDSUMMARY ] || [ $ACCEPTALL ]; then
 			break
 		fi
 
+		RELATIVEMODEP=
+		if [ $VIEWMODE -eq 1 ]; then
+			RELATIVEMODEP="On"
+		else
+			RELATIVEMODEP="Off"
+		fi
+
+		ABSOLUTEMODEP=
+		if [ $VIEWMODE -eq 2 ]; then
+			ABSOLUTEMODEP="On"
+		else
+			ABSOLUTEMODEP="Off"
+		fi
+
+		WHOLEFILEMODEP=
+		if [ $VIEWMODE -eq 3 ]; then
+			WHOLEFILEMODEP="On"
+		else
+			WHOLEFILEMODEP="Off"
+		fi
+
+		HUNKMODEP=
+		if [ $HUNKMODE ]; then
+			HUNKMODEP="on"
+		else
+			HUNKMODEP="off"
+		fi
+
+		if [ -f "$FULLPATH" ]; then
+			LINESINFILE=$(cat "$FULLPATH" | wc -l)
+
+			# relative additions
+			RELADD=$(git diff -U$LINESINFILE $LASTACCEPTED..$TOCOMMIT -- "$FULLPATH" | tail -n +5 | grep '^+' | wc -l)
+			# absolute additions
+			ABSADD=$(git diff -U$LINESINFILE $FROMCOMMIT..$TOCOMMIT -- "$FULLPATH" | tail -n +5 | grep '^+' | wc -l)
+			# relative subtractions
+			RELSUB=$(git diff -U$LINESINFILE $LASTACCEPTED..$TOCOMMIT -- "$FULLPATH" | tail -n +5 | grep '^-' | wc -l)
+			# absolute subtractions
+			ABSSUB=$(git diff -U$LINESINFILE $FROMCOMMIT..$TOCOMMIT -- "$FULLPATH" | tail -n +5 | grep '^-' | wc -l)
+		else
+			LINESINFILE=$(git show "$FROMCOMMIT:$FILE" | wc -l)
+			RELADD=0
+			ABSADD=0
+			RELSUB=$LINESINFILE
+			ABSSUB=$LINESINFILE
+		fi
+
+		if [ $SUMMARY ]; then
+			RELADDSUMM=$(( $RELADDSUMM + $RELADD ))
+			RELSUBSUMM=$(( $RELSUBSUMM + $RELSUB ))
+			ABSADDSUMM=$(( $ABSADDSUMM + $ABSADD ))
+			ABSSUBSUMM=$(( $ABSSUBSUMM + $ABSSUB ))
+
+			DIDSUMMARY=1
+			continue
+		fi
+
+		# the prompt to display to the user after each file viewing
+		PROMPT="$(cat <<-EOM
+			RESPONSES
+			1. (a)ccept
+			2. (A)ccept all
+			3. (r)eject
+			4. (v)iew
+			5. (C)ancel
+
+			VIEWS
+			6. r(e)lative view ($RELATIVEMODEP)
+			7. a(b)solute view ($ABSOLUTEMODEP)
+			8. (w)hole file view ($WHOLEFILEMODEP)
+
+			OPTIONS
+			9. Show in (h)unks ($HUNKMODEP)
+
+			Response: 
+		EOM
+		)"
+
+		echo ""
+		echo "=== F($IDX/$MAX) R(+$RELADD -$RELSUB) A(+$ABSADD -$ABSSUB) ==="
+		echo "Latest Change: $TOCOMMIT"
+		echo "Path: $FILE"
+		echo ""
+		read -p "$PROMPT" RESPONSE
+
+		case "$RESPONSE" in
+			1|a)
+				ACCEPT=1
+				break
+				;;
+			2|A)
+				ACCEPTALL=1
+				ACCEPT=1
+				continue
+				;;
+			3|r)
+				if ! [ $ONEREJECTED ]; then
+					ONEREJECTED=1
+				fi
+
+				break
+				;;
+			4|v)
+				VIEW=1
+				;;
+			5|C)
+				if ! [ $ONEREJECTED ]; then
+					ONEREJECTED=1
+				fi
+
+				CANCEL=1
+				break
+				;;
+			6|e)
+				VIEWMODE=1
+				continue
+				;;
+			7|b)
+				VIEWMODE=2
+				continue
+				;;
+			8|w)
+				VIEWMODE=3
+				continue
+				;;
+			9|h)
+				if [ $HUNKMODE ]; then
+					HUNKMODE=
+				else
+					HUNKMODE=1
+				fi
+
+				continue
+				;;
+			*)
+				continue
+				;;
+		esac
+
 		if [ $VIEW ]; then
+			# View mode can be overridden in certain cases and needs to be
+			# reverted to avoid weirding-out the user afterwards.
+			ORIGINALVIEWMODE=$VIEWMODE
+
 			if [ $LASTACCEPTED ] && [ $VIEWMODE -eq 1 ]; then
 				# We have to make sure there are any actual differences in the
 				# file. There can be cases where a previous change was MANUALLY
@@ -749,7 +922,7 @@ for FILE in ${FILES[*]}; do
 
 			CONTEXTSIZE=3 # git's default
 			if ! [ $HUNKMODE ]; then
-				CONTEXTSIZE="$(cat "$FULLPATH" | wc -l)"
+				CONTEXTSIZE="$LINESINFILE"
 			fi
 
 			echo ""
@@ -761,6 +934,7 @@ for FILE in ${FILES[*]}; do
 				else
 					git diff -U$CONTEXTSIZE $LASTACCEPTED..$TOCOMMIT -- "$FULLPATH" | $PAGER
 				fi
+			# whole file view mode
 			elif [ $VIEWMODE -eq 3 ]; then
 				if [ -z "$PAGER" ]; then
 					git show "$REF:$FILE"
@@ -777,89 +951,8 @@ for FILE in ${FILES[*]}; do
 			fi
 
 			VIEW=
-			VIEWMODE=$DEFAULTVIEWMODE
+			VIEWMODE=$ORIGINALVIEWMODE
 		fi
-
-		HUNKMODEP=
-		if [ $HUNKMODE ]; then
-			HUNKMODEP="on"
-		else
-			HUNKMODEP="off"
-		fi
-
-		# the prompt to display to the user after each file viewing
-		PROMPT="$(cat <<-EOM
-			1. (a)ccept
-			2. (A)ccept all
-			3. (r)eject
-			4. (v)iew relative
-			5. (V)iew absolute
-			6. (s)how file
-			7. (t)oggle hunks ($HUNKMODEP)
-			8. (C)ancel
-
-			Response: 
-		EOM
-		)"
-
-		echo ""
-		echo "($IDX/$MAX) $TOCOMMIT:$FILE"
-		read -p "$PROMPT" RESPONSE
-
-		case "$RESPONSE" in
-			1|a)
-				ACCEPT=1
-				break
-				;;
-			2|A)
-				ACCEPTALL=1
-				ACCEPT=1
-				break
-				;;
-			3|r)
-				if ! [ $ONEREJECTED ]; then
-					ONEREJECTED=1
-				fi
-
-				break
-				;;
-			4|v)
-				VIEW=1
-				VIEWMODE=1
-				continue
-				;;
-			5|V)
-				VIEW=1
-				VIEWMODE=2
-				continue
-				;;
-			6|s)
-				VIEW=1
-				VIEWMODE=3
-				continue
-				;;
-			7|t)
-				if [ $HUNKMODE ]; then
-					HUNKMODE=
-				else
-					HUNKMODE=1
-				fi
-
-				VIEW=1
-				continue
-				;;
-			8|C)
-				if ! [ $ONEREJECTED ]; then
-					ONEREJECTED=1
-				fi
-
-				CANCEL=1
-				break
-				;;
-			*)
-				continue
-				;;
-		esac
 	done
 
 
@@ -870,7 +963,12 @@ for FILE in ${FILES[*]}; do
 	fi
 done
 
-if [ $ONEREJECTED ]; then
+if [ $SUMMARY ]; then
+	echo "$FILESSUMM file(s) modified"
+	echo "R +$RELADDSUMM -$RELSUBSUMM"
+	echo "A +$ABSADDSUMM -$ABSSUBSUMM"
+	exit 0
+elif [ $ONEREJECTED ]; then
 	( [ $SILENT ] || [ $QUIET ] ) || >&2 echo "All files adjudicated; rejections pending."
 	exit 1
 else
