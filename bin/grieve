@@ -198,6 +198,9 @@ PAGER=""
 # remove the previous review
 OVERWRITE=
 
+# use git diff --minimal
+MINIMAL=
+
 # the default view mode
 #   1. relative
 #   2. absolute
@@ -294,6 +297,12 @@ while [ $# -gt 0 ]; do
 					shift
 
 					LISTFILES=1
+					;;
+				minimal)
+					shift
+
+					MINIMAL="--minimal"
+					exit
 					;;
 				no-hunks)
 					shift
@@ -422,6 +431,11 @@ while [ $# -gt 0 ]; do
 						IDX=$(( $IDX + 1 ))
 
 						LISTFILES=1
+						;;
+					m)
+						IDX=$(( $IDX + 1 ))
+
+						MINIMAL="--minimal"
 						;;
 					o)
 						IDX=$(( $IDX + 1 ))
@@ -625,7 +639,7 @@ if [ $CONDENSE ]; then
 fi
 
 # all changed files (path is relative to $TOPLEVEL)
-CHANGEDFILES=( $(git diff $FROMCOMMIT..$TOCOMMIT --name-only | sort) )
+CHANGEDFILES=( $(git diff $MINIMAL $FROMCOMMIT..$TOCOMMIT --name-only | sort) )
 
 # filter out already accepted changes first so indices are correct when
 # displaying
@@ -722,12 +736,12 @@ for FILE in ${FILES[*]}; do
 
 		SHOULDALERT=
 		if [ -z $LASTACCEPTED ]; then
-			git diff -U0 $FROMCOMMIT..$TOCOMMIT -- "$FULLPATH" | \
+			git diff $MINIMAL -U0 $FROMCOMMIT..$TOCOMMIT -- "$FULLPATH" | \
 				grep "^+" | \
 				grep -q "$ALERT" &&
 				SHOULDALERT=1
 		else
-			git diff -U0 $LASTACCEPTED..$TOCOMMIT -- "$FULLPATH" | \
+			git diff $MINIMAL -U0 $LASTACCEPTED..$TOCOMMIT -- "$FULLPATH" | \
 				grep "^+" | \
 				grep -q "$ALERT" &&
 				SHOULDALERT=1
@@ -788,13 +802,13 @@ for FILE in ${FILES[*]}; do
 			LINESINFILE=$(cat "$FULLPATH" | wc -l)
 
 			# relative additions
-			RELADD=$(git diff -U$LINESINFILE $LASTACCEPTED..$TOCOMMIT -- "$FULLPATH" | tail -n +5 | grep '^+' | wc -l)
+			RELADD=$(git diff $MINIMAL -U$LINESINFILE $LASTACCEPTED..$TOCOMMIT -- "$FULLPATH" | tail -n +5 | grep '^+' | wc -l)
 			# absolute additions
-			ABSADD=$(git diff -U$LINESINFILE $FROMCOMMIT..$TOCOMMIT -- "$FULLPATH" | tail -n +5 | grep '^+' | wc -l)
+			ABSADD=$(git diff $MINIMAL -U$LINESINFILE $FROMCOMMIT..$TOCOMMIT -- "$FULLPATH" | tail -n +5 | grep '^+' | wc -l)
 			# relative subtractions
-			RELSUB=$(git diff -U$LINESINFILE $LASTACCEPTED..$TOCOMMIT -- "$FULLPATH" | tail -n +5 | grep '^-' | wc -l)
+			RELSUB=$(git diff $MINIMAL -U$LINESINFILE $LASTACCEPTED..$TOCOMMIT -- "$FULLPATH" | tail -n +5 | grep '^-' | wc -l)
 			# absolute subtractions
-			ABSSUB=$(git diff -U$LINESINFILE $FROMCOMMIT..$TOCOMMIT -- "$FULLPATH" | tail -n +5 | grep '^-' | wc -l)
+			ABSSUB=$(git diff $MINIMAL -U$LINESINFILE $FROMCOMMIT..$TOCOMMIT -- "$FULLPATH" | tail -n +5 | grep '^-' | wc -l)
 		else
 			LINESINFILE=$(git show "$FROMCOMMIT:$FILE" | wc -l)
 			RELADD=0
@@ -913,7 +927,7 @@ for FILE in ${FILES[*]}; do
 				# Auto accepting in this scenerio has been implemented prior
 				# and it felt dirty and hacky.
 
-				DIFF="$(git diff $LASTACCEPTED..$TOCOMMIT -- "$FULLPATH")"
+				DIFF="$(git diff $MINIMAL $LASTACCEPTED..$TOCOMMIT -- "$FULLPATH")"
 				if [ -z "$DIFF" ]; then
 					# swap to viewing mode absolute
 					VIEWMODE=2
@@ -930,9 +944,9 @@ for FILE in ${FILES[*]}; do
 			# relative view mode
 			if [ $LASTACCEPTED ] && [ $VIEWMODE -eq 1 ]; then
 				if [ -z "$PAGER" ]; then
-					git diff -U$CONTEXTSIZE $LASTACCEPTED..$TOCOMMIT -- "$FULLPATH"
+					git diff $MINIMAL -U$CONTEXTSIZE $LASTACCEPTED..$TOCOMMIT -- "$FULLPATH"
 				else
-					git diff -U$CONTEXTSIZE $LASTACCEPTED..$TOCOMMIT -- "$FULLPATH" | $PAGER
+					git diff $MINIMAL -U$CONTEXTSIZE $LASTACCEPTED..$TOCOMMIT -- "$FULLPATH" | $PAGER
 				fi
 			# whole file view mode
 			elif [ $VIEWMODE -eq 3 ]; then
@@ -944,9 +958,9 @@ for FILE in ${FILES[*]}; do
 			# absolute view mode
 			else
 				if [ -z "$PAGER" ]; then
-					git diff -U$CONTEXTSIZE $FROMCOMMIT..$TOCOMMIT -- "$FULLPATH"
+					git diff $MINIMAL -U$CONTEXTSIZE $FROMCOMMIT..$TOCOMMIT -- "$FULLPATH"
 				else
-					git diff -U$CONTEXTSIZE $FROMCOMMIT..$TOCOMMIT -- "$FULLPATH" | $PAGER
+					git diff $MINIMAL -U$CONTEXTSIZE $FROMCOMMIT..$TOCOMMIT -- "$FULLPATH" | $PAGER
 				fi
 			fi
 

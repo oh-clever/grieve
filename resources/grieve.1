@@ -1,4 +1,4 @@
-.TH "grieve" "1" "2026-02-06" "1.0.1" "oc@oh-clever.com"
+.TH "grieve" "1" "2026-02-06" "1.0.2" "oc@oh-clever.com"
 .SH NAME
 grieve \- review git diffs file-by-file with persistence.
 .
@@ -62,6 +62,10 @@ grieve \- review git diffs file-by-file with persistence.
 |
 .B \-\-list\-files\c
 )] [(\c
+.B \-m
+|
+.B \-\-minimal\c
+)] [(\c
 .B \-n
 |
 .B \-\-no\-merge\-base\c
@@ -123,6 +127,8 @@ Display diffs in hunks with context; this is the default behavior.
 Display license and exit.
 .IP \fB\-l\fR\ \fB\-\-list\-files\fR
 List files with changes to review and exit.
+.IP \fB\-m\fR\ \fB\-\-minimal\fR
+Evaluate a more minimal diff if possible.
 .IP \fB\-n\fR\ \fB\-\-no\-merge\-base\fR
 Do not use the latest merge-base between the \fBfrom\fR \fICOMMIT\fR and \fBto\fR \fICOMMIT\fR as the starting point; instead, use the actual commit referenced by the \fBfrom\fR \fICOMMIT\fR.
 .IP \fB\-o\fR\ \fB\-\-overwrite\fR
