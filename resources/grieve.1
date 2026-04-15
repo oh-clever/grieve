@@ -1,4 +1,4 @@
-.TH "grieve" "1" "2026-02-06" "1.0.2" "oc@oh-clever.com"
+.TH "grieve" "1" "2026-02-06" "1.0.3" "oc@oh-clever.com"
 .SH NAME
 grieve \- review git diffs file-by-file with persistence.
 .
@@ -101,6 +101,10 @@ grieve \- review git diffs file-by-file with persistence.
 .B \-w
 |
 .B \-\-whole\-file
+)] [(\c
+.B \-y
+|
+.B \-\-temporary\-overwrite
 )] [\c
 .B \-\-
 .I PAGER\c
@@ -147,6 +151,8 @@ Use \fICOMMIT\fR as the ending commit against which to diff; defaults to \fBHEAD
 Summarize number of changed files, total changes, and exit.
 .IP \fB\-w\fR\ \fB\-\-whole\-file\fR
 Set the default view mode to whole-file and will show the entire file without diff; the environment variable \fBGRIEVE_WHOLE_FILE\fR can be set to default to this behavior; the default behavior is a relative diff from the last accepted change.
+.IP \fB\-y\fR\ \fB\-\-temporary\-overwrite\fR
+Run once with a clean persistence and reinstate.
 .SH CONFIGURATION
 .IP \fIPAGER\fR
 Pipe diff results into \fIPAGER\fR for paging; if not set, the environment variable \fBGRIEVE_PAGER\fR will be used; if not set, the git commands will be executed without a pager argument specified.

@@ -334,6 +334,11 @@ while [ $# -gt 0 ]; do
 
 					SUMMARY=1
 					;;
+				temporary-overwrite)
+					shift
+
+					TEMPORARYOVERWRITE=1
+					;;
 				to)
 					shift
 
@@ -437,15 +442,15 @@ while [ $# -gt 0 ]; do
 
 						MINIMAL="--minimal"
 						;;
-					o)
-						IDX=$(( $IDX + 1 ))
-
-						OVERWRITE=1
-						;;
 					n)
 						IDX=$(( $IDX + 1 ))
 
 						USEMERGEBASE=
+						;;
+					o)
+						IDX=$(( $IDX + 1 ))
+
+						OVERWRITE=1
 						;;
 					p)
 						IDX=$(( $IDX + 1 ))
@@ -493,6 +498,11 @@ while [ $# -gt 0 ]; do
 						IDX=$(( $IDX + 1 ))
 
 						DEFAULTVIEWMODE=3
+						;;
+					y)
+						IDX=$(( $IDX + 1 ))
+
+						TEMPORARYOVERWRITE=1
 						;;
 					*)
 						>&2 echo "$PROGRAM: unknown arugment '-$ARG'"
@@ -603,6 +613,18 @@ fi
 
 if ! [ -f "$ACCEPTFILE" ]; then
 	touch "$ACCEPTFILE"
+fi
+
+if ! [ $OVERWRITE ] && [ $TEMPORARYOVERWRITE ]; then
+	TMPACCEPTDIR="$(mktemp -d)"
+	TMPACCEPTFILE="$TMPACCEPTDIR/$(basename "$ACCEPTFILE")"
+	mv "$ACCEPTFILE" "$TMPACCEPTFILE"
+	touch "$ACCEPTFILE"
+	function reverttempoverwrite () {
+		mv "$TMPACCEPTFILE" "$ACCEPTFILE"
+		rmdir "$TMPACCEPTDIR"
+	}
+	trap reverttempoverwrite EXIT ERR
 fi
 
 # the root directory of this repo or worktree
