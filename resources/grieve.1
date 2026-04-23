@@ -1,4 +1,4 @@
-.TH "grieve" "1" "2026-02-06" "1.0.3" "oc@oh-clever.com"
+.TH "grieve" "1" "2026-02-06" "1.0.4" "oc@oh-clever.com"
 .SH NAME
 grieve \- review git diffs file-by-file with persistence.
 .
@@ -33,10 +33,6 @@ grieve \- review git diffs file-by-file with persistence.
 .B \-a
 |
 .B \-\-absolute\c
-)] [(\c
-.B \-c
-|
-.B \-\-condense\c
 )] [(\c
 .B \-f
 |
@@ -113,8 +109,6 @@ grieve \- review git diffs file-by-file with persistence.
 .SH ARGUMENTS
 .IP \fB\-a\fR\ \fB\-\-absolute\fR
 Set the default view mode to absolute; the \fBGRIEVE_ABSOLUTE\fR environment variable can be set to enable this flag by default; the default behavior displays a relative diff from the last accepted change.
-.IP \fB\-c\fR\ \fB\-\-condense\fR
-Clear all but the latest tracked changes for each file reviewed in the current branch.
 .IP \fB\-d\fR\ \fB\-\-dir\-path\fR
 Display the path to the persistence file directory and exit.
 .IP \fB\-f\fR\ \fB\-\-from\fR\ \fICOMMIT\fR

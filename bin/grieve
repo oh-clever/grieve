@@ -16,6 +16,8 @@
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+set -e
+
 PROGRAM="grieve"
 
 # formats the commit hash and file path into a line of the accepted changes
@@ -162,9 +164,6 @@ FROMCOMMIT=
 # the commit with which to end the diff (defaults to HEAD)
 TOCOMMIT=
 
-# keep only the latest accepted change for each file
-CONDENSE=
-
 # file to use for tracking
 ACCEPTFILE=
 
@@ -239,11 +238,6 @@ while [ $# -gt 0 ]; do
 					shift
 
 					DEFAULTVIEWMODE=2
-					;;
-				condense)
-					shift
-
-					CONDENSE=1
 					;;
 				dir-path)
 					shift
@@ -384,11 +378,6 @@ while [ $# -gt 0 ]; do
 						IDX=$(( $IDX + 1 ))
 
 						DEFAULTVIEWMODE=2
-						;;
-					c)
-						IDX=$(( $IDX + 1 ))
-
-						CONDENSE=1
 						;;
 					d)
 						IDX=$(( $IDX + 1 ))
@@ -615,50 +604,62 @@ if ! [ -f "$ACCEPTFILE" ]; then
 	touch "$ACCEPTFILE"
 fi
 
+MVFILES=()
+RMFILES=()
+RMDIRS=()
+function cleanup () {
+	FIRST=1
+	for FILE in "${MVFILES[@]}"; do
+		if [ $FIRST ]; then
+			FROM="$FILE"
+			FIRST=
+		else
+			TO="$FILE"
+			FIRST=1
+		fi
+
+		mv "$FROM" "$TO"
+	done
+
+	for FILE in "${RMFILES[@]}"; do
+		[ -f "$FILE" ] && rm "$FILE"
+	done
+
+	for DIR in "${RMDIRS[@]}"; do
+		[ -d "$DIR" ] && rmdir "$DIR"
+	done
+}
+
+trap cleanup EXIT ERR
+
 if ! [ $OVERWRITE ] && [ $TEMPORARYOVERWRITE ]; then
 	TMPACCEPTDIR="$(mktemp -d)"
 	TMPACCEPTFILE="$TMPACCEPTDIR/$(basename "$ACCEPTFILE")"
 	mv "$ACCEPTFILE" "$TMPACCEPTFILE"
 	touch "$ACCEPTFILE"
 	function reverttempoverwrite () {
-		mv "$TMPACCEPTFILE" "$ACCEPTFILE"
-		rmdir "$TMPACCEPTDIR"
+		MVFILES+=( "$TMPACCEPTFILE" )
+		MVFILES+=( "$ACCEPTFILE" )
+		RMDIRS+=( "$TMPACCEPTDIR" )
 	}
-	trap reverttempoverwrite EXIT ERR
 fi
+
+ACCEPTTMP="$(mktemp)"
+RMFILES+=( "$ACCEPTTMP" )
+
+tac "$ACCEPTFILE" | while read LINE; do
+	FILE="$(extractfile "$LINE")"
+	if grep -s "$FILE\$" -- "$ACCEPTTMP" &>/dev/null; then
+		continue
+	fi
+
+	echo "$LINE" 2>/dev/null 1>> "$ACCEPTTMP"
+done
+
+mv "$ACCEPTTMP" "$ACCEPTFILE"
 
 # the root directory of this repo or worktree
 TOPLEVEL="$(git rev-parse --show-toplevel)"
-
-# keep only the latest accepted change within the branch for each file
-if [ $CONDENSE ]; then
-	ACCEPTTMP="$(mktemp)"
-	TRACKTMP="$(mktemp)"
-
-	while read CHANGE; do
-		FILEPATH="$(extractfile "$CHANGE")"
-
-		# don't add the same path twice
-		if cat "$TRACKTMP" | grep -s "^$FILEPATH\$" &>/dev/null; then
-			continue
-		fi
-
-		# track that this change was handled
-		echo "$FILEPATH" >> $TRACKTMP
-
-		# get the latest change logged to the accept file
-		LATESTCHANGE="$(latesttrackedchangeinbranch "$ACCEPTFILE" "$FILEPATH" "${BRANCHES[*]}")"
-		if [ -z "$LATESTCHANGE" ]; then
-			continue
-		fi
-
-		# track this change to the new accept file
-		echo "$LATESTCHANGE" >> $ACCEPTTMP
-	done <$ACCEPTFILE
-
-	mv "$ACCEPTTMP" "$ACCEPTFILE"
-	rm "$TRACKTMP"
-fi
 
 # all changed files (path is relative to $TOPLEVEL)
 CHANGEDFILES=( $(git diff $MINIMAL $FROMCOMMIT..$TOCOMMIT --name-only | sort) )
