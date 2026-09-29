@@ -1,0 +1,140 @@
+#!/usr/bin/env bash
+
+# Review git diffs file-by-file with persistence.
+# Copyright (C) 2026  OC (oc@oh-clever.com)
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+set -euo pipefail
+
+PROGRAM="grieve-step"
+
+# Overwrite the existing persistence.
+OVERWRITE=
+
+# Temporarily overwrite the existing persistence; restoring it after the program exists.
+TEMPORARYOVERWRITE=
+
+# The revision from which to start.
+REV=
+
+# parse arguments
+while [ $# -gt 0 ]; do
+	case "${1:0:2}" in
+		--)
+			ARG="${1:2}"
+
+			case "$ARG" in
+				overwrite)
+					shift
+
+					OVERWRITE=1
+					;;
+				revision)
+					shift
+
+					if [ -z "$1" ]; then
+						>&2 echo "$PROGRAM: Argument --revision requires <REV>."
+						exit 1
+					fi
+
+					REV="$1"
+					;;
+				temporary-overwrite)
+					shift
+
+					TEMPORARYOVERWRITE=1
+					;;
+				*)
+					>&2 echo "$PROGRAM: unknown argument '--$ARG'"
+					exit 2
+					;;
+			esac
+			;;
+		-*)
+			CLUSTER="${1:1}"
+			IDX=0
+
+			while [ $IDX -lt ${#CLUSTER} ]; do
+				ARG="${CLUSTER:$IDX:1}"
+
+				case "$ARG" in
+					o)
+						IDX=$(( $IDX + 1 ))
+
+						OVERWRITE=1
+						;;
+					r)
+						IDX=$(( $IDX + 1 ))
+						shift
+
+						if ! [ -z "${CLUSTER:$IDX:1}" ] || [ -z "$1" ]; then
+							>&2 echo "$PROGRAM: Argument -r requires <REV>"
+							exit 2
+						fi
+
+						REV="$1"
+						;;
+					y)
+						IDX=$(( $IDX + 1 ))
+
+						TEMPORARYOVERWRITE=1
+						;;
+					*)
+						>&2 echo "$PROGRAM: unknown arugment '-$ARG'"
+						exit 2
+						;;
+				esac
+			done
+
+			shift
+			;;
+		*)
+			>&2 echo "$PROGRAM: unknown argument '$1'"
+			exit 2
+			;;
+	esac
+done
+
+if [ -z "$REV" ]; then
+	read -p "Revision? " REV
+fi
+
+FROM_HEAD="$(git rev-list $REV.. --count)"
+START="$(( $FROM_HEAD + 1 ))"
+FIRST=1
+while [ $START -gt 0 ]; do
+	if [ $FIRST ]; then
+		FIRST=
+	else
+		echo ""
+	fi
+
+	END=
+	if [ $START -gt 1 ]; then
+		END="HEAD~$(( $START - 1 ))"
+	else
+		END="HEAD"
+	fi
+
+	echo "HEAD~$START..$END"
+	echo ""
+
+	git show -s --pretty=medium "$END"
+	echo ""
+
+	grieve -f "HEAD~$START" -t "$END"
+
+	START="$(( $START - 1 ))"
+done

@@ -214,11 +214,17 @@ fi
 # do not display the exit message
 QUIET=
 
+# view only a window n steps from HEAD
+RELATIVEWINDOWSTART=
+
 # do not display or prompt, only exit
 SILENT=
 
 # print summary and exit
 SUMMARY=
+
+# the number of commits past the start of the window
+WINDOWSIZE=1
 
 # parse arguments
 while [ $# -gt 0 ]; do
@@ -318,6 +324,16 @@ while [ $# -gt 0 ]; do
 
 					QUIET=1
 					;;
+				relative-window)
+					shift
+
+					if [ -z "$1" ]; then
+						>&2 echo "$PROGRAM: argument --relative-window requires <REL>"
+						exit 2
+					fi
+
+					RELATIVEWINDOWSTART="$1"
+					;;
 				silent)
 					shift
 
@@ -360,6 +376,16 @@ while [ $# -gt 0 ]; do
 
 					DEFAULTVIEWMODE=3
 					;;
+				window-size)
+					shift
+
+					if [ -z "$1" ]; then
+						>&2 echo "$PROGRAM: argument --window-size requires <SIZE>"
+						exit 2
+					fi
+
+					WINDOWSIZE="$1"
+					;;
 				*)
 					>&2 echo "$PROGRAM: unknown argument '--$ARG'"
 					exit 2
@@ -383,6 +409,17 @@ while [ $# -gt 0 ]; do
 						IDX=$(( $IDX + 1 ))
 
 						GETDIRPATH=1
+						;;
+					e)
+						IDX=$(( $IDX + 1 ))
+						shift
+
+						if ! [ -z "${CLUSTER:$IDX:1}" ] || [ -z "$1" ]; then
+							>&2 echo "$PROGRAM: argument -e requires <REL>"
+							exit 2
+						fi
+
+						RELATIVEWINDOWSTART="$1"
 						;;
 					f)
 						IDX=$(( $IDX + 1 ))
@@ -493,6 +530,17 @@ while [ $# -gt 0 ]; do
 
 						TEMPORARYOVERWRITE=1
 						;;
+					z)
+						IDX=$(( $IDX + 1 ))
+						shift
+
+						if ! [ -z "${CLUSTER:$IDX:1}" ] || [ -z "$1" ]; then
+							>&2 echo "$PROGRAM: argument -z requires <SIZE>"
+							exit 2
+						fi
+
+						WINDOWSIZE="$1"
+						;;
 					*)
 						>&2 echo "$PROGRAM: unknown arugment '-$ARG'"
 						exit 2
@@ -522,7 +570,22 @@ if [ -z "$PAGER" ]; then
 	PAGER="$GRIEVE_PAGER"
 fi
 
-if [ -z "$TOCOMMIT" ]; then
+if ! [ -z "$RELATIVEWINDOWSTART" ]; then
+	RELATIVEWINDOWSTART="$(( $RELATIVEWINDOWSTART + 0 ))"
+
+	if ! [ -z "$WINDOWSIZE" ]; then
+		WINDOWSIZE="$(( $WINDOWSIZE + 0 ))"
+	fi
+fi
+
+if ! [ -z "$RELATIVEWINDOWSTART" ]; then
+	RELATIVEWINDOWEND=$(( $RELATIVEWINDOWSTART - $WINDOWSIZE ))
+	if [ $RELATIVEWINDOWEND -le 0 ]; then
+		TOCOMMIT="HEAD"
+	else
+		TOCOMMIT="HEAD~$RELATIVEWINDOWEND"
+	fi
+elif [ -z "$TOCOMMIT" ]; then
 	# defaults to HEAD
 	TOCOMMIT="HEAD"
 fi
@@ -543,7 +606,9 @@ GITDIR="$(git rev-parse --git-common-dir)"
 # the directory for persistent storage
 BASEDIR="$GITDIR/grieve-cache"
 
-if [ -z "$FROMCOMMIT" ]; then
+if ! [ -z "$RELATIVEWINDOWSTART" ]; then
+	FROMCOMMIT="HEAD~$RELATIVEWINDOWSTART"
+elif [ -z "$FROMCOMMIT" ]; then
 	FROMCOMMIT="master"
 fi
 
@@ -677,8 +742,21 @@ for FILE in ${CHANGEDFILES[*]}; do
 		continue
 	fi
 
+	LASTACCEPTED="$( latesttrackedchangeinbranch "$ACCEPTFILE" "$FILE" "${BRANCHES[*]}" )"
+	if ! [ -z "$LASTACCEPTED" ]; then
+		LASTACCEPTED="$( extracthash "$LASTACCEPTED" )"
+		FULLPATH="$TOPLEVEL/$FILE"
+
+		if [ -z "$(git diff "$LASTACCEPTED" "$TOCOMMIT" -- "$FULLPATH" | head -n 5)" ]; then
+			continue
+		fi
+	fi
+
 	FILES+=( "$FILE" )
 done
+
+LASTACCEPTED=
+FULLPATH=
 
 if [ $LISTFILES ]; then
 	for FILE in ${FILES[@]}; do
@@ -787,6 +865,8 @@ for FILE in ${FILES[*]}; do
 		read -p "Press enter to continue." _RESPONSE
 	fi
 
+	SELECTED="\e[1;36m"
+
 	# loop until a valid response
 	while [ 1 ]; do
 		if [ $DIDSUMMARY ] || [ $ACCEPTALL ]; then
@@ -795,30 +875,30 @@ for FILE in ${FILES[*]}; do
 
 		RELATIVEMODEP=
 		if [ $VIEWMODE -eq 1 ]; then
-			RELATIVEMODEP="On"
+			RELATIVEMODEP="$SELECTED"
 		else
-			RELATIVEMODEP="Off"
+			RELATIVEMODEP=""
 		fi
 
 		ABSOLUTEMODEP=
 		if [ $VIEWMODE -eq 2 ]; then
-			ABSOLUTEMODEP="On"
+			ABSOLUTEMODEP="$SELECTED"
 		else
-			ABSOLUTEMODEP="Off"
+			ABSOLUTEMODEP=""
 		fi
 
 		WHOLEFILEMODEP=
 		if [ $VIEWMODE -eq 3 ]; then
-			WHOLEFILEMODEP="On"
+			WHOLEFILEMODEP="$SELECTED"
 		else
-			WHOLEFILEMODEP="Off"
+			WHOLEFILEMODEP=""
 		fi
 
 		HUNKMODEP=
 		if [ $HUNKMODE ]; then
-			HUNKMODEP="on"
+			HUNKMODEP="$SELECTED"
 		else
-			HUNKMODEP="off"
+			HUNKMODEP=""
 		fi
 
 		if [ -f "$FULLPATH" ]; then
@@ -851,32 +931,27 @@ for FILE in ${FILES[*]}; do
 		fi
 
 		# the prompt to display to the user after each file viewing
-		PROMPT="$(cat <<-EOM
-			RESPONSES
-			1. (a)ccept
-			2. (A)ccept all
-			3. (r)eject
-			4. (v)iew
-			5. (C)ancel
+		PROMPT_FROM_COMMIT=
+		if [ -z $LASTACCEPTED ]; then
+			PROMPT_FROM_COMMIT="$FROMCOMMIT"
+		else
+			PROMPT_FROM_COMMIT="$LASTACCEPTED"
+		fi
+		PROMPT_FROM_COMMIT="$(git rev-parse --short "$PROMPT_FROM_COMMIT")"
 
-			VIEWS
-			6. r(e)lative view ($RELATIVEMODEP)
-			7. a(b)solute view ($ABSOLUTEMODEP)
-			8. (w)hole file view ($WHOLEFILEMODEP)
+		PROMPT_TO_COMMIT="$TOCOMMIT"
+		PROMPT_TO_COMMIT="$(git rev-parse --short "$PROMPT_TO_COMMIT")"
 
-			OPTIONS
-			9. Show in (h)unks ($HUNKMODEP)
-
-			Response: 
-		EOM
-		)"
-
-		echo ""
-		echo "=== F($IDX/$MAX) R(+$RELADD -$RELSUB) A(+$ABSADD -$ABSSUB) ==="
-		echo "Latest Change: $TOCOMMIT"
-		echo "Path: $FILE"
-		echo ""
-		read -p "$PROMPT" RESPONSE
+		DIFF_HEADER="$(git diff $PROMPT_FROM_COMMIT..$PROMPT_TO_COMMIT -- "$FULLPATH" | head -n 5)"
+		D="\e[1;34m"
+		echo -e "\e[1m${DIFF_HEADER}\e[m"
+		PROMPT="\e${D}($IDX/$MAX) "
+		PROMPT+="What action [a,A,r,v,C,"
+		PROMPT+="${RELATIVEMODEP}e${D},"
+		PROMPT+="${ABSOLUTEMODEP}b${D},"
+		PROMPT+="${WHOLEFILEMODEP}w${D},"
+		PROMPT+="${HUNKMODEP}h${D}]?\e[m "
+		read -p "$(echo -e "$PROMPT")" RESPONSE
 
 		case "$RESPONSE" in
 			1|a)
