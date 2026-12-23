@@ -111,6 +111,23 @@ if [ -z "$REV" ]; then
 	read -p "Revision? " REV
 fi
 
+if [ $OVERWRITE ]; then
+	FROM_HEAD="$(git rev-list $REV.. --count)"
+	START="$(( $FROM_HEAD + 1 ))"
+	while [ $START -gt 0 ]; do
+		END=
+		if [ $START -gt 1 ]; then
+			END="HEAD~$(( $START - 1 ))"
+		else
+			END="HEAD"
+		fi
+
+		grieve -osf "HEAD~$START" -t "$END" || echo "This is fine, just keep moving" >/dev/null
+
+		START="$(( $START - 1 ))"
+	done
+fi
+
 FROM_HEAD="$(git rev-list $REV.. --count)"
 START="$(( $FROM_HEAD + 1 ))"
 FIRST=1
@@ -134,7 +151,11 @@ while [ $START -gt 0 ]; do
 	git show -s --pretty=medium "$END"
 	echo ""
 
-	grieve -f "HEAD~$START" -t "$END"
+	if [ $TEMPORARYOVERWRITE ]; then
+		grieve -yf "HEAD~$START" -t "$END"
+	else
+		grieve -f "HEAD~$START" -t "$END"
+	fi
 
 	START="$(( $START - 1 ))"
 done
